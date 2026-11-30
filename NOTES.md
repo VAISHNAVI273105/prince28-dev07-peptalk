@@ -918,3 +918,60 @@ Ground-truth document and page mapping from the Neon database corpus for user qu
    - **Document**: `not in my corpus`
    - **Page**: `-`
    - **Finding**: Private infrastructure and deployment log inquiries are proprietary; correctly intercepted by the question router and refused without invoking external model calls.
+
+<!-- chunks:start -->
+| Metric | Fixed (400, overlap 60) | Structure (400) |
+|---|---|---|
+| Documents | 777 | 777 |
+| Chunks | 10970 | 19742 |
+| Parents (small-to-big) | 0 | 2548 |
+| Median size | 398 tokens | 153 tokens |
+| 10th - 90th percentile | 392 - 399 tokens | 31 - 377 tokens |
+| Min - Max | 46 - 400 tokens | 1 - 1173 tokens |
+| Over 400 tokens | 0 | 543 |
+| Tiny (< 20 tokens) | 0 | 1130 |
+| Duplicates | 0 | 843 |
+| Biggest document | What’s New In Python 3.13 (0%) | What’s New In Python 3.13 (0%) |
+
+### Token size histogram
+
+| Range (tokens) | Fixed | Structure |
+|---|---|---|
+| 0 - 50 | 2 | 3583 |
+| 50 - 100 | 88 | 3364 |
+| 100 - 200 | 234 | 4824 |
+| 200 - 300 | 226 | 3071 |
+| 300 - 400 | 10419 | 4269 |
+| 400 - 600 | 1 | 565 |
+| 600 - 1000 | 0 | 63 |
+| 1000+ | 0 | 3 |
+<!-- chunks:end -->
+
+### D11 · My decision
+
+Spot checks (5 per strategy, seed 11). For each: could it answer a question alone?
+
+| # | Strategy | Document, page | Tokens | Makes sense alone? | Problem (if any) |
+|---|---|---|---|:---:|---|
+| 1 | structure | Change StopIteration handling inside generators, page 4 | 380 | Yes | None; complete refactoring patterns and standard library examples |
+| 2 | structure | Extensible customizations of the interpreter at startup, page 1 | 63 | Yes | None; complete self-contained Steering Council rejection notice |
+| 3 | structure | Using TypedDict for more precise \*\*kwargs typing, page 7 | 172 | Yes | None; full rationale on why `**kwargs` annotations were not changed |
+| 4 | structure | Simple Implicit Lambda, page 2 | 50 | Yes | None; concise credit and historical comp.lang.python citation |
+| 5 | structure | Flexible String Representation, page 4 | 71 | Yes | None; complete listing of functions added to the stable ABI |
+| 6 | fixed | String Interpolation - Extended Discussion, page 4 | 399 | No | Starts mid-sentence ("brings internationalization..."), chops Ruby code block in half |
+| 7 | fixed | String Interpolation - Extended Discussion, page 8 | 122 | Partial | Disconnected footnote reference URLs without original context |
+| 8 | fixed | Rejection Notice, page 3 | 133 | Partial | Isolated recipe citations and copyright notice without context |
+| 9 | fixed | Extensible customizations of the interpreter at startup, page 8 | 389 | No | Glues copyright text, acknowledgements, and 10 raw issue tracker links |
+| 10 | fixed | Core support for typing module and generic types, page 2 | 397 | No | Abruptly truncates mid-sentence at end ("type.__new__ will not perform any MRO entry") |
+
+- **The chunk that holds the answer to my question 1 ("What is structural pattern matching and which PEP added it?"):**
+  - **Chunk ID:** `4981` (and `4491`)
+  - **Document:** `What’s New In Python 3.10` / `Structural Pattern Matching: Specification (PEP 634)`
+  - **Section:** `What’s New In Python 3.10 > Summary – Release highlights` (Page 1, 185 tokens)
+  - **Excerpt:** Clearly highlights `PEP 634: Structural Pattern Matching: Specification`, `PEP 635: Motivation and Rationale`, and `PEP 636: Tutorial`.
+- **I chose the `structure` strategy because:** In technical Python documentation containing rich code blocks, benchmark tables, and grammatical definitions, blind fixed-window cuts sever critical syntax (as seen in fixed spot checks #6 and #10 where code blocks and sentences were bisected). The `structure` strategy preserves complete syntactic units, ensures every chunk knows its exact section hierarchy (`headings`), and generated 2,548 small-to-big parent chunks (1,200 tokens) allowing fine-grained vector retrieval with rich generation context.
+- **Chunk size:** `400` tokens, because 400 tokens (~1,600 characters) comfortably accommodates standard Python docstrings, full function definitions, and refactoring examples without fragmentation, while matching embedding model context windows.
+
+### One thing that went wrong today, and how I fixed it
+1. In `src/peptalk/db/models.py`, `Chunk.document_id` was initially specified as an integer in the lab guide slides, but PEPTalk's `Document.id` is a content-hashed `String`. PostgreSQL would have failed foreign key validation; fixed by declaring `document_id: Mapped[str] = mapped_column(String, ForeignKey("documents.id", ondelete="CASCADE"), index=True)`.
+2. When parsing markdown headings in `src/peptalk/ingest/chunk.py`, H1 headings (`#`) have depth 1, so slicing `path[:len(match[1]) - 1]` correctly clears the previous hierarchy to 0 items, while subheadings extend it. We adjusted unit tests to reflect this exact hierarchical path behavior.
