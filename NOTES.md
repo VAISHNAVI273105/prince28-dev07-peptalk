@@ -733,6 +733,7 @@ In raw reStructuredText PEP files, PEP metadata headers (`Title: ...`, `Author: 
 
 ## D09 · Prompts, Question Router, and Structured Document Extraction
 
+<!-- prompts:start -->
 ### Prompt Version Comparison Table
 
 | Version | Score | Accuracy | Avg In (tokens) | Avg Out (tokens) | Cost (INR) | Primary Changes |
@@ -741,6 +742,7 @@ In raw reStructuredText PEP files, PEP metadata headers (`Title: ...`, `Author: 
 | `classify_v2` | 19/20 | 95.0% | 260.4 | 158.9 | Rs 0.1632 | Added role, document scope definitions, `<question>` isolation tags |
 | `classify_v3` | 20/20 | 100.0% | 404.9 | 42.5 | Rs 0.1786 | Added 6 few-shot domain examples (2 docs, 2 personal, 2 off-topic) |
 | `classify_v4` | 20/20 | 100.0% | 443.9 | 7.8 | Rs 0.2536 | Tightened output constraint to strict 1-word reply; eliminated verbose reasoning |
+<!-- prompts:end -->
 
 ### D09 · Prompts and structured output
 - My best router prompt: classify_v4 with 20 / 20 (100.0% accuracy, with output tokens reduced from 42.5 in v3 to 7.8 in v4)
@@ -860,3 +862,59 @@ In raw reStructuredText PEP files, PEP metadata headers (`Title: ...`, `Author: 
 #### 3. Queue Observability CLI Tool (`scripts/queue_stats.py`)
 - Created a standalone terminal monitoring client that queries `/v1/ingest/stats` and renders an formatted ASCII status dashboard displaying queue health badges, item backlog, and lag seconds.
 - Usable against local development and live production URLs (`uv run python scripts/queue_stats.py --url https://peptalk-l60c.onrender.com`).
+
+---
+
+## Answer key
+
+Ground-truth document and page mapping from the Neon database corpus for user questions (from `docs/QUESTIONS.md` and project card), enabling precision benchmarking for Week 3 retrieval and RAG evaluation.
+
+| No. | Question | Document Title | Page No. | Source URL / Finding |
+|---|---|---|---|---|
+| 1 | What is the latest stable Python version? | What’s New In Python 3.13 | 1 | https://docs.python.org/3/whatsnew/3.13.html |
+| 2 | What new features were introduced in Python 3.12? | What’s New In Python 3.12 | 1 | https://docs.python.org/3/whatsnew/3.12.html |
+| 3 | What is the difference between Python 3.11 and Python 3.12? | What’s New In Python 3.11 / What’s New In Python 3.12 | 1 | https://docs.python.org/3/whatsnew/3.11.html |
+| 4 | When was structural pattern matching introduced in Python? (PEP 634) | PEP 634 – Structural Pattern Matching: Specification | 1 | https://peps.python.org/pep-0634/ |
+| 5 | What improvements were introduced in Python 3.13? | What’s New In Python 3.13 | 1 | https://docs.python.org/3/whatsnew/3.13.html |
+| 6 | What will be the weather tomorrow? | not in my corpus | - | Out-of-scope query; correctly routed to honest refusal |
+| 7 | Which Python version introduced exception groups and except*? | Exception Groups and except* (PEP 654) | 1 | https://github.com/python/peps/blob/HEAD/peps/pep-0654.rst |
+| 8 | Which Python version introduced type parameter syntax? | Type Parameter Syntax (PEP 695) | 1 | https://github.com/python/peps/blob/HEAD/peps/pep-0695.rst |
+| 9 | What is the difference between free-threaded and standard CPython builds? | Making the Global Interpreter Lock Optional in CPython (PEP 703) | 1 | https://peps.python.org/pep-0703/ |
+| 10 | What are the major changes developers should know when upgrading to Python 3.13? | What’s New In Python 3.13 | 1 | https://docs.python.org/3/whatsnew/3.13.html |
+
+### Card Questions (Chennai Startup Microservices Upgrade)
+
+1. **What is structural pattern matching and which PEP added it?**
+   - **Document**: `PEP 634 – Structural Pattern Matching: Specification`
+   - **Page**: `1`
+   - **Source**: `https://peps.python.org/pep-0634/`
+   - **Excerpt**: PEP 634 specifies syntax and semantics for match/case pattern matching in Python 3.10.
+
+2. **What does PEP 8 say about line length?**
+   - **Document**: `PEP 8 – Style Guide for Python Code`
+   - **Page**: `2` (and Page `3`)
+   - **Source**: `https://peps.python.org/pep-0008/`
+   - **Excerpt**: "Limit all lines to a maximum of 79 characters. For flowing long blocks of text with fewer structural restrictions (docstrings or comments), the line length should be limited to 72 characters."
+
+3. **What changed about the GIL in Python 3.13?**
+   - **Document**: `PEP 703 – Making the Global Interpreter Lock Optional in CPython`
+   - **Page**: `1`
+   - **Source**: `https://peps.python.org/pep-0703/`
+   - **Excerpt**: Introduces free-threaded CPython build mode (`--disable-gil`), making the Global Interpreter Lock optional for multi-threaded CPU scalability.
+
+4. **Our services run on Python 3.9 and use typing.Optional, Union and old-style string formatting. What can we modernise when moving to 3.13, and which PEP backs each change?**
+   - **Document**: `PEP 604 – Allow writing union types as X | Y` (and `What’s New In Python 3.10` / `What’s New In Python 3.12`)
+   - **Page**: `1`
+   - **Source**: `https://peps.python.org/pep-0604/`
+   - **Excerpt**: PEP 604 allows `X | None` instead of `typing.Optional[X]` and `X | Y` instead of `typing.Union[X, Y]`. PEP 701 (Python 3.12) formalized f-string syntax modernization.
+
+5. **Compare dataclasses (PEP 557) and typing.NamedTuple.**
+   - **Document**: `PEP 557 – Data Classes`
+   - **Page**: `1`
+   - **Source**: `https://peps.python.org/pep-0557/`
+   - **Excerpt**: Compares mutable/immutable auto-generated code records with typed tuple subclasses (`typing.NamedTuple`), explaining default values, memory footprints, and inheritance semantics.
+
+6. **Why does our deployment fail on the client's server?**
+   - **Document**: `not in my corpus`
+   - **Page**: `-`
+   - **Finding**: Private infrastructure and deployment log inquiries are proprietary; correctly intercepted by the question router and refused without invoking external model calls.
