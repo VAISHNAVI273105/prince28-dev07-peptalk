@@ -5,9 +5,11 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from peptalk.config import Settings
 from peptalk.db.base import Base
+from peptalk.db.chunks import ChunkRepository
 from peptalk.db.ingest_jobs import IngestRepository
-from peptalk.db.models import Document, IngestItem, IngestJob
+from peptalk.db.models import Chunk, Document, IngestItem, IngestJob, Page
 from peptalk.db.session import make_engine, make_sessionmaker
+from peptalk.ingest.chunk import chunk_pages
 
 
 @pytest.fixture
@@ -84,3 +86,42 @@ async def test_dead_letter_and_failed_records(repo: IngestRepository, db_session
 
     failed = await repo.failed_records()
     assert any(r.get("path") == "bad.pdf" for r in failed)
+
+
+@pytest.mark.asyncio
+async def test_worker_chunks_document(repo: IngestRepository, db_session: AsyncSession):
+    import uuid
+
+    from sqlalchemy import delete
+
+    doc_id = f"test-chunk-ingest-{uuid.uuid4().hex[:12]}"
+    doc = Document(
+        id=doc_id,
+        source_url=f"http://example.com/chunk-{doc_id}",
+        sha256=uuid.uuid4().hex * 2,
+        title="Ingest Chunks Test Doc",
+        doc_type="pep",
+        document_metadata={"pages": 1},
+    )
+    p = Page(
+        doc_id=doc_id,
+        page_no=1,
+        text="# Title\n\nSome paragraph text to be chunked by worker.",
+        headings=["Title"],
+    )
+    db_session.add(doc)
+    db_session.add(p)
+    await db_session.commit()
+
+    try:
+        chunk_repo = ChunkRepository(db_session)
+        assert not await chunk_repo.exists(doc.id, "structure")
+        pages = await chunk_repo.pages(doc.id)
+        pieces = chunk_pages(pages, strategy="structure")
+        await chunk_repo.replace(doc, "structure", pieces)
+        assert await chunk_repo.exists(doc.id, "structure")
+    finally:
+        await db_session.execute(delete(Chunk).where(Chunk.document_id == doc_id))
+        await db_session.execute(delete(Page).where(Page.doc_id == doc_id))
+        await db_session.execute(delete(Document).where(Document.id == doc_id))
+        await db_session.commit()
