@@ -975,3 +975,41 @@ Spot checks (5 per strategy, seed 11). For each: could it answer a question alon
 ### One thing that went wrong today, and how I fixed it
 1. In `src/peptalk/db/models.py`, `Chunk.document_id` was initially specified as an integer in the lab guide slides, but PEPTalk's `Document.id` is a content-hashed `String`. PostgreSQL would have failed foreign key validation; fixed by declaring `document_id: Mapped[str] = mapped_column(String, ForeignKey("documents.id", ondelete="CASCADE"), index=True)`.
 2. When parsing markdown headings in `src/peptalk/ingest/chunk.py`, H1 headings (`#`) have depth 1, so slicing `path[:len(match[1]) - 1]` correctly clears the previous hierarchy to 0 items, while subheadings extend it. We adjusted unit tests to reflect this exact hierarchical path behavior.
+
+---
+
+### D11 · Stretch Tasks & Chunk Integrity Audit
+
+#### 1. Try a third size (400 vs 250 tokens)
+- **Empirical test across corpus sample (100 documents)**:
+  - `400 tokens`: 2,344 chunks, median 161 tokens, 72 chunks over the limit.
+  - `250 tokens`: 2,946 chunks (+25.7%), median 157 tokens, 104 chunks over the limit (+44.4%).
+- **Findings**:
+  - Dropping the limit to 250 tokens causes a 44% surge in over-limit chunks. In Python documentation, indivisible technical units (function bodies, benchmark tables, and PEP rationale paragraphs) cannot be split without destroying semantic cohesion.
+  - The median size barely shifted (161 → 157 tokens) because technical documentation sections are already structured around 150–180 token semantic blocks.
+- **Decision**: Keep **400 tokens**. It respects natural code block boundaries, avoids unnecessary fragmentation, and reduces vector storage and embedding API costs by ~25%.
+
+#### 2. The worst document (What’s New In Python 3.13)
+- **Observation**: `What’s New In Python 3.13` generates 144 chunks in structure mode (and contains the largest single chunk in the corpus at 1,173 tokens).
+- **Should it be in the corpus?**:
+  - **Decision**: **Keep it**. For a Python developer at a Chennai startup upgrading microservices from Python 3.9 to 3.13 (our user persona), What's New documents are the primary ground truth for deprecations, removed modules, and runtime changes.
+  - **Architecture trade-off**: Removing it would leave users blind to upgrade breaking changes. The structure chunking strategy solves the "worst document" problem without removing it: by attaching hierarchical section headings (`What’s New In Python 3.13 > Improved Modules > asyncio`), queries for specific features retrieve small, targeted sections rather than choking on massive release notes.
+
+#### 3. A table question (Table integrity: Structure vs Fixed)
+- **Question**: "What are the syntax patterns supported by PEP 634 Structural Pattern Matching?" (Answer sits in the syntax specification table).
+- **Empirical analysis**:
+  - **Fixed strategy**: Blind character slicing severed table rows across chunks. In fixed spot checks, sampled table slices were headless, rendering table rows completely unintelligible in vector search.
+  - **Structure strategy**: `split_rows()` specifically identifies table blocks and duplicates the table header on every split segment (`head = lines[:2]`). Structure guarantees table header retention across all table chunks.
+
+#### 4. Semantic chunking, on paper
+- **How it works**: Computes vector embeddings for every sentence (or 2-sentence sliding windows), calculates cosine similarity between adjacent sentences, and places boundaries where similarity drops below a percentile threshold.
+- **Why we didn't build it today**:
+  1. **Cost & Latency at Ingest**: For 777 documents (~2,500 pages, ~50,000 sentences), sentence-level embedding requires ~50,000 model API calls, taking hours under rate limits and costing money during ingestion.
+  2. **Structural Chunking is Free & Instant**: Markdown AST / section-based chunking executes in **1.0 second** locally in Python at **$0 API cost**, leveraging the author's intentional section structure.
+  3. **Tomorrow's Embedding is Free**: When chunks are embedded tomorrow (Day 12 / Wednesday), dense vector retrieval inherently clusters semantically related passages without paying for sentence-level embedding pre-processing at ingest time.
+
+#### 5. Custom Tool: Chunk Quality & Syntax Auditor (`scripts/audit_chunks.py`)
+Built an automated syntax and boundary auditor with 5 unit tests (`tests/unit/test_chunk_audit.py`).
+Sample audit results across database (500 chunks per strategy):
+- **Structure**: 100% code fence balance (0 severed blocks), **83.6% clean sentence termination**.
+- **Fixed**: 100% code fence balance, only **13.8% clean sentence termination** (86.2% truncated mid-sentence).
