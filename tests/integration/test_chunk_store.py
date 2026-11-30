@@ -1,7 +1,9 @@
 """Integration tests for ChunkRepository against PostgreSQL."""
 
+import uuid
+
 import pytest
-from sqlalchemy import select
+from sqlalchemy import delete, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from peptalk.config import Settings
@@ -29,23 +31,25 @@ def repo(db_session: AsyncSession) -> ChunkRepository:
 
 
 @pytest.fixture
-async def sample_doc(db_session: AsyncSession) -> Document:
+async def sample_doc(db_session: AsyncSession):
+    doc_id = f"chunk-doc-{uuid.uuid4().hex[:12]}"
+    sha = uuid.uuid4().hex * 2
     doc = Document(
-        id="chunk-test-doc-001",
-        source_url="http://example.com/pep-test",
-        sha256="a" * 64,
+        id=doc_id,
+        source_url=f"http://example.com/pep-{doc_id}",
+        sha256=sha,
         title="Test Chunk Document",
         doc_type="pep",
         document_metadata={"topics": ["test"], "python_version": "3.13"},
     )
     p1 = Page(
-        doc_id="chunk-test-doc-001",
+        doc_id=doc_id,
         page_no=1,
         text="# Title\n\nFirst page paragraph with enough text for chunking.",
         headings=["Title"],
     )
     p2 = Page(
-        doc_id="chunk-test-doc-001",
+        doc_id=doc_id,
         page_no=2,
         text="## Section 2\n\nSecond page paragraph detailing specifications.",
         headings=["Title", "Section 2"],
@@ -53,7 +57,11 @@ async def sample_doc(db_session: AsyncSession) -> Document:
     db_session.add(doc)
     db_session.add_all([p1, p2])
     await db_session.commit()
-    return doc
+    yield doc
+    await db_session.execute(delete(Chunk).where(Chunk.document_id == doc_id))
+    await db_session.execute(delete(Page).where(Page.doc_id == doc_id))
+    await db_session.execute(delete(Document).where(Document.id == doc_id))
+    await db_session.commit()
 
 
 @pytest.mark.asyncio
