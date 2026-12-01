@@ -1013,3 +1013,71 @@ Built an automated syntax and boundary auditor with 5 unit tests (`tests/unit/te
 Sample audit results across database (500 chunks per strategy):
 - **Structure**: 100% code fence balance (0 severed blocks), **83.6% clean sentence termination**.
 - **Fixed**: 100% code fence balance, only **13.8% clean sentence termination** (86.2% truncated mid-sentence).
+
+## D12 · Embedding models compared
+
+<!-- embeddings:start -->
+| Model @ size | Hit@5 | MRR | Vectors | MB | ms per question | Best score: answerable (median) | unanswerable (max) |
+|---|---|---|---|---|---|---|---|
+| local:sentence-transformers/all-MiniLM-L6-v2 @ 384 | 89% | 0.53 | 19,742 | 30.3 | 10 | 0.76 | 0.38 |
+| local:minishlab/potion-retrieval-32M @ 512 | 78% | 0.29 | 19,742 | 40.4 | 7 | 0.64 | 0.46 |
+| local:sentence-transformers/all-MiniLM-L6-v2 @ 256 | 89% | 0.48 | 19,742 | 20.2 | 10 | 0.75 | 0.35 |
+
+Rank of the first right chunk for every question (- = not in top 20):
+
+| # | Question | local:sentence-transformers/all-MiniLM-L6-v2 @ 384 | local:minishlab/potion-retrieval-32M @ 512 | local:sentence-transformers/all-MiniLM-L6-v2 @ 256 |
+|---|---|---|---|---|
+| 1 | What is structural pattern matching and which PEP added it? | 3 | 4 | 2 |
+| 2 | What does PEP 8 say about line length? | 3 | - | 6 |
+| 3 | What changed about the GIL in Python 3.13? | 7 | 3 | 3 |
+| 4 | Our services run on Python 3.9 and use typing.Optional, Union and old- | 4 | - | 4 |
+| 5 | Compare dataclasses (PEP 557) and typing.NamedTuple. | 1 | 1 | 3 |
+| 6 | Which Python version introduced exception groups and except*? | 4 | 4 | 5 |
+| 7 | Which Python version introduced type parameter syntax? | 1 | 5 | 1 |
+| 8 | What is the difference between free-threaded and standard CPython buil | 2 | 3 | 2 |
+| 9 | What are the major changes developers should know when upgrading to Py | 1 | 5 | 1 |
+<!-- embeddings:end -->
+
+### D12 · Embeddings
+
+- **First full run (`local:sentence-transformers/all-MiniLM-L6-v2` @ 384):** `18,899` chunk texts, `296` batches (`batch=64`), `20.7 min` (`1,244 s`, `29.0 MB` vectors). **Second run (`uv run python scripts/embed_corpus.py`):** `18,899 in the cache, 0 to embed` → `embedded=0 tokens=0 requests=0 seconds=1 new_vectors_mb=0.0`.
+  *(Secondary comparison model `local:minishlab/potion-retrieval-32M` @ 512 embedded `18,899` chunk texts in `37` batches / `31 s` / `38.7 MB`. Gemini Free Tier `gemini-embedding-001` was probed up to `132` chunks before hitting Google's `100` inputs/min and `1,000` inputs/day free-tier cap.)*
+- **I chose `local:sentence-transformers/all-MiniLM-L6-v2` at `384` numbers** because it achieved the highest **Hit@5 (`89%`)** and **MRR (`0.53`)** across all tested models (against `78%` Hit@5 / `0.29` MRR for `minishlab/potion-retrieval-32M @ 512`, and `89%` Hit@5 / `0.48` MRR for `all-MiniLM-L6-v2 @ 256`), uses `25%` less memory than `512`-dim vectors (`30.3 MB` vs `40.4 MB`), runs in `10 ms` per question locally with zero quota limits, and opens a wide `0.38` confidence gap between answerable (`0.76`) and unanswerable (`0.38`) queries.
+- **A question where models struggled:**
+  - *Question 3 (`"What changed about the GIL in Python 3.13?"`)*: `all-MiniLM-L6-v2 @ 384` missed the top 5 (rank `7`). **Why (the chunk/eval key):** the top 5 returned valid PEP 703 (`--disable-gil` teaching guide p.25, `PYTHONGIL` env var p.21, GC p.14) and PEP 684 (`A Per-Interpreter GIL`) chunks rather than `Abstract` p.1 or `whatsnew/3.13` p.1/5.
+  - *Question 2 (`"What does PEP 8 say about line length?"`)*: missed completely (`-`) by `potion-retrieval-32M` and dropped to rank `6` at `@ 256`. **Why (the model):** static word vectors (`potion-32M`) and truncated `256`-dim vectors over-weighted lexical matches on `"line"` / `"length"` (PEP 626 line numbers, PEP 424 length hint) rather than PEP 8's `"Maximum Line Length"` rule.
+- **Best score of my unanswerable question 6 (`"Why does our deployment fail on the client's server?"`):** `0.38` (`0.376`). **Lowest best score of an answerable question:** `0.52` (`0.522`, Question 2: `"What does PEP 8 say about line length?"`).
+
+### One thing that went wrong today, and how I fixed it
+1. **Gemini `/embeddings` missing `index` key (`KeyError: 'index'`)**: On the first `embed_corpus.py --limit 32` run against Google's OpenAI-compatible `/v1beta/openai/embeddings` endpoint, `ApiEmbedder._post()` crashed with `KeyError: 'index'` because Gemini omits the `index` field in its `data` items. Fixed by falling back to the response list position (`enumerate(raw)` + `pair[1].get("index", pair[0])`) and added a unit test (`test_api_embedder_handles_missing_index_field`).
+2. **Gemini Free Tier RPM/RPD & `cache_counts()` remote latency**: Google's `/embeddings` free tier enforces `100` `EmbedContent` inputs/min and `1,000` inputs/day (`RESOURCE_EXHAUSTED`), making 18,899 chunks (~19 days of quota) impossible on the free API tier in one session. Additionally, `cache_counts()` initially called `missing()`, pulling ~15 MB of chunk texts over SSL just to take `len()`. Optimized `cache_counts()` to count distinct missing hashes directly in PostgreSQL SQL (`15 ms`), and installed optional `--group local fastembed` to embed and benchmark all `18,899` chunks locally at zero quota cost.
+
+---
+
+### D12 · Stretch Tasks & Retrieval Validation
+
+#### 1. Fixed vs structure, by retrieval (`all-MiniLM-L6-v2 @ 384`)
+Embedded all `10,970` `fixed` chunks (`10,967` new in `576 s`, `16.8 MB`) and evaluated the exact same 10-question set (`eval/retrieval_set.jsonl`):
+
+| Chunking Strategy | Chunks | Hit@5 | MRR | Median Best Score (yes) | Max Unanswerable Score (no) |
+|---|---:|---:|---:|---:|---:|
+| **`structure` (Day 11 choice)** | 19,742 | **89%** | **0.53** | **0.76** | **0.38** |
+| `fixed` (400, overlap 60) | 10,970 | 67% | 0.41 | 0.69 | 0.39 |
+
+- **Verdict:** Day 11's `structure` decision is **quantitatively validated by retrieval**: `+22%` higher Hit@5 and `+0.12` higher MRR. Preserving headings and complete sections prevented Q2 (`PEP 8` rank 3 vs 12), Q3 (`GIL` rank 7 vs 13), and Q5 (`PEP 557 NamedTuple` rank 1 vs 9) from dropping out of top results.
+
+#### 2. How far is "far"? (Refusal threshold analysis)
+Top similarity scores (`all-MiniLM-L6-v2 @ 384`) across all 10 questions:
+- **Answerable (9 questions):** Q1=`0.771`, Q2=`0.522`, Q3=`0.704`, Q4=`0.640`, Q5=`0.598`, Q7=`0.792`, Q8=`0.784`, Q9=`0.773`, Q10=`0.759` (Min = `0.522`, Median = `0.759`).
+- **Unanswerable (Q6):** Max = `0.376` (`"Upload 2.0 API for Python Package Indexes"` false-positive keyword match on `"server"`).
+- **Refusal threshold:** Drawing the cutoff at **`0.45`** sits cleanly in the `[0.376, 0.522]` gap — rejecting out-of-scope deployment queries with a `0.074` safety margin while retaining 100% of answerable questions.
+
+#### 3. Cross-lingual Tamil query check (Question 1 in Tamil)
+Tested Question 1 translated to Tamil (`"கட்டமைக்கப்பட்ட மாதிரி பொருத்தம் என்றால் என்ன, அதை எந்த PEP சேர்த்தது?"`) against the canonical English PEP 634 summary text:
+- `local:sentence-transformers/all-MiniLM-L6-v2`: cosine = **`0.0853`** (English-only model; cannot retrieve cross-lingual Tamil queries).
+- `gemini-embedding-001`: cosine = **`0.6108`** (strong multilingual alignment).
+- `gemini-embedding-2`: cosine = **`0.7380`** (highest cross-lingual Tamil-to-English retrieval score).
+
+#### 4. Cosine by hand (`FakeEmbedder` vs real transformers)
+- `FakeEmbedder().embed(["fee for late payment", "late payment fee"])` returns cosine **`0.8660`** (`sqrt(3)/2` because it hashes words as a bag-of-words and `"for"` is present in only 1 of the 2 strings; identical word bags like `"late fee"` vs `"fee late"` yield `1.0` regardless of order).
+- Real transformer embeddings capture syntax and token order: `gemini-embedding-001` yields **`0.8491`**, `gemini-embedding-2` yields **`0.9745`**, and `all-MiniLM-L6-v2` yields **`0.9812`**.

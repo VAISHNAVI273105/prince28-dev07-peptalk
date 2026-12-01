@@ -7,9 +7,10 @@ from peptalk.config import Settings
 from peptalk.db.base import Base
 from peptalk.db.chunks import ChunkRepository
 from peptalk.db.ingest_jobs import IngestRepository
-from peptalk.db.models import Chunk, Document, IngestItem, IngestJob, Page
+from peptalk.db.models import Chunk, Document, EmbeddingCache, IngestItem, IngestJob, Page
 from peptalk.db.session import make_engine, make_sessionmaker
 from peptalk.ingest.chunk import chunk_pages
+from peptalk.ingest.embed import FakeEmbedder, embed_chunks
 
 
 @pytest.fixture
@@ -121,6 +122,54 @@ async def test_worker_chunks_document(repo: IngestRepository, db_session: AsyncS
         await chunk_repo.replace(doc, "structure", pieces)
         assert await chunk_repo.exists(doc.id, "structure")
     finally:
+        await db_session.execute(delete(Chunk).where(Chunk.document_id == doc_id))
+        await db_session.execute(delete(Page).where(Page.doc_id == doc_id))
+        await db_session.execute(delete(Document).where(Document.id == doc_id))
+        await db_session.commit()
+
+
+@pytest.mark.asyncio
+async def test_worker_embeds_document(repo: IngestRepository, db_session: AsyncSession):
+    import uuid
+
+    from sqlalchemy import delete
+
+    doc_id = f"test-embed-ingest-{uuid.uuid4().hex[:12]}"
+    model_name = f"fake-worker-embed-{uuid.uuid4().hex[:8]}"
+    doc = Document(
+        id=doc_id,
+        source_url=f"http://example.com/embed-{doc_id}",
+        sha256=uuid.uuid4().hex * 2,
+        title="Ingest Embeds Test Doc",
+        doc_type="pep",
+        document_metadata={"pages": 1},
+    )
+    p = Page(
+        doc_id=doc_id,
+        page_no=1,
+        text="# Title\n\nSome paragraph text to be chunked and embedded by worker.",
+        headings=["Title"],
+    )
+    db_session.add(doc)
+    db_session.add(p)
+    await db_session.commit()
+
+    try:
+        chunk_repo = ChunkRepository(db_session)
+        pages = await chunk_repo.pages(doc.id)
+        pieces = chunk_pages(pages, strategy="structure")
+        await chunk_repo.replace(doc, "structure", pieces)
+
+        embedder = FakeEmbedder(model=model_name, dims=32)
+        first = await embed_chunks(db_session, embedder, "structure", document_id=doc.id)
+        assert first["embedded"] == 1
+        assert embedder.calls == 1
+
+        second = await embed_chunks(db_session, embedder, "structure", document_id=doc.id)
+        assert second["embedded"] == 0
+        assert embedder.calls == 1
+    finally:
+        await db_session.execute(delete(EmbeddingCache).where(EmbeddingCache.model == model_name))
         await db_session.execute(delete(Chunk).where(Chunk.document_id == doc_id))
         await db_session.execute(delete(Page).where(Page.doc_id == doc_id))
         await db_session.execute(delete(Document).where(Document.id == doc_id))

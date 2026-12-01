@@ -11,6 +11,7 @@ from sqlalchemy import update
 from peptalk.config import get_settings
 from peptalk.db.models import IngestItem
 from peptalk.db.session import create_async_db_engine, create_async_session_factory
+from peptalk.ingest.embed import TokenPace, build_embedder
 from peptalk.llm.doc_meta import DocMeta
 from peptalk.llm.gateway import build_gateway
 from peptalk.llm.prompts import load_prompt
@@ -31,6 +32,8 @@ async def on_startup(ctx: dict[str, Any]) -> None:
     ctx["http"] = httpx.AsyncClient(timeout=30.0)
     ctx["pace"] = Pace(settings.ingest_rpm)
     ctx["gateway"] = build_gateway(settings)
+    ctx["embedder"] = build_embedder(settings)
+    ctx["embed_pace"] = TokenPace(settings.embed_tpm)
 
     try:
         prompt, ver = load_prompt("extract", prompts_dir=settings.prompts_dir)
@@ -57,6 +60,8 @@ async def on_startup(ctx: dict[str, Any]) -> None:
 
 
 async def on_shutdown(ctx: dict[str, Any]) -> None:
+    if ctx.get("embedder") and hasattr(ctx["embedder"], "aclose"):
+        await ctx["embedder"].aclose()
     if "http" in ctx:
         await ctx["http"].aclose()
     if "engine" in ctx:
