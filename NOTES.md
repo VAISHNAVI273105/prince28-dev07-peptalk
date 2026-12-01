@@ -1081,3 +1081,11 @@ Tested Question 1 translated to Tamil (`"கட்டமைக்கப்பட
 #### 4. Cosine by hand (`FakeEmbedder` vs real transformers)
 - `FakeEmbedder().embed(["fee for late payment", "late payment fee"])` returns cosine **`0.8660`** (`sqrt(3)/2` because it hashes words as a bag-of-words and `"for"` is present in only 1 of the 2 strings; identical word bags like `"late fee"` vs `"fee late"` yield `1.0` regardless of order).
 - Real transformer embeddings capture syntax and token order: `gemini-embedding-001` yields **`0.8491`**, `gemini-embedding-2` yields **`0.9745`**, and `all-MiniLM-L6-v2` yields **`0.9812`**.
+
+#### 5. Custom Tool: Embedding Integrity & Refusal Threshold Auditor (`scripts/retrieval_audit.py`)
+Built a read-only database & threshold diagnostic CLI with **6 unit tests** ([test_retrieval_audit.py](tests/unit/test_retrieval_audit.py)) verifying vector L2-norm integrity, small-to-big parent coverage, and empirical refusal cutoffs:
+- **Vector Integrity (15,844 audited rows across 5 cached models/dims):** **100.0% unit L2-norm (`[1.0, 1.0]`)**, **0 dimension mismatches**, and **0 NaN/Inf values** (`all-MiniLM-L6-v2 @ 384`: 29,866 cached; `all-MiniLM-L6-v2 @ 256`: 18,899 cached; `potion-retrieval-32M @ 512`: 18,899 cached; `bge-small-en-v1.5 @ 384`: 712 cached; `gemini-embedding-001 @ 768`: 132 cached).
+- **Small-to-Big Coverage:** **6,021 / 19,742 (30.5%)** structure chunks link directly to a 1,200-token `parent_id` context chunk.
+- **Threshold Sweep Comparison:**
+  - `all-MiniLM-L6-v2 @ 384`: **+0.147 separation margin** (`0.376` OOD max vs `0.522` answerable min), achieving **100% separation accuracy (9/9 kept, 1/1 OOD refused)** across cutoffs `0.40–0.50` (optimal midpoint **`0.449`**).
+  - `potion-retrieval-32M @ 512`: narrower **+0.109 separation margin** (`0.459` OOD max vs `0.568` answerable min), failing to refuse Q6 at `0.45` (`90%` accuracy).
