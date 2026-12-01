@@ -22,6 +22,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from peptalk.db.chunks import ChunkRepository
 from peptalk.db.models import Document, IngestItem
 from peptalk.ingest.chunk import chunk_pages
+from peptalk.ingest.embed import EmbeddingError, embed_chunks
 from peptalk.ingest.fetch import RETRYABLE, HostGate, Robots, Source, fetch_one
 from peptalk.ingest.parse import ParseError, parse_file
 from peptalk.ingest.store import document_id, save_document, save_failure
@@ -161,6 +162,23 @@ async def process(ctx: dict, session: AsyncSession, item: IngestItem) -> tuple[s
             )
             await chunks.replace(document, settings.chunk_strategy, pieces)
             status = "done"
+
+        embedder = ctx.get("embedder")  # None without a key: chunks are stored, vectors wait
+        if embedder:
+            try:
+                made = await embed_chunks(
+                    session,
+                    embedder,
+                    settings.chunk_strategy,
+                    batch=settings.embed_batch,
+                    pace=ctx.get("embed_pace"),
+                    document_id=document.id,
+                )
+            except EmbeddingError as error:
+                if error.status in (400, 401, 403, 404):  # a wrong key or model: no retry
+                    raise Permanent(f"{error}") from error
+                raise  # 429, 5xx, network: the queue tries again in 30 s
+            status = "done" if made["embedded"] else status
 
         if problem:
             raise Permanent(problem)

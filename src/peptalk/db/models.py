@@ -19,7 +19,7 @@ from sqlalchemy import (
     func,
     text,
 )
-from sqlalchemy.dialects.postgresql import JSONB
+from sqlalchemy.dialects.postgresql import ARRAY, JSONB, REAL
 from sqlalchemy.orm import Mapped, mapped_column, relationship, synonym
 
 from peptalk.db.base import Base
@@ -206,3 +206,15 @@ class Chunk(Base):
             postgresql_ops={"metadata": "jsonb_path_ops"},
         ),
     )
+
+
+class EmbeddingCache(Base):
+    """A vector we already computed: one row per (text, model, size). Never computed twice."""
+
+    __tablename__ = "embedding_cache"
+
+    sha256: Mapped[str] = mapped_column(String(64), primary_key=True)  # of the chunk text
+    model: Mapped[str] = mapped_column(String(80), primary_key=True)
+    dims: Mapped[int] = mapped_column(primary_key=True)
+    vector: Mapped[list[float]] = mapped_column(ARRAY(REAL))
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())

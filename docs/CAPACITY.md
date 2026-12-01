@@ -45,3 +45,25 @@ The 4 characters per token estimate; I will measure it accurately using the embe
 4. What changes if the corpus grows 10 times? (2 lines)
 Embedding cost remains affordable (~Rs 1,220), but storage grows to ~1.02 GB, exceeding the free 500 MB Postgres quota.
 We will need HNSW/IVFFlat index memory tuning or a tiered storage plan with cold document caching.
+
+## Vectors (Day 12)
+
+<!-- vectors:start -->
+Measured today: 19,742 chunks from 777 files = 25.4 chunks per file, 3,618,134 tokens.
+
+| | Today | Full target (1,500 files) |
+|---|---|---|
+| Chunks | 19,742 | 38,112 |
+| Vectors at 768 numbers | 60.6 MB | 117.1 MB |
+| The same at 3072 numbers | 242.6 MB | 468.3 MB |
+| The same at 256 numbers | 20.2 MB | 39.0 MB |
+| Embedding everything once, list price | Rs 51.56 | Rs 99.53 |
+
+Rule: memory = chunks x numbers per vector x 4 bytes. Allow the same again for the index.
+For 1,000,000 chunks at 768 numbers: 3.1 GB.
+<!-- vectors:end -->
+
+### Day 6 Estimate vs Day 12 Measured (Comparison)
+- **Chunk count:** Day 6 estimated `21,388` chunks at 1,500 files (assuming uniform 400-token chunks with 15% overlap). Day 12 measured **25.4 structure chunks/file** (median 153 tokens), scaling to **38,112 chunks** at 1,500 files (~1.78× higher count due to section/code-block preservation).
+- **Vector memory & index:** At 768 dims, raw vectors scale from the Day 6 estimate of `66 MB` to **117.1 MB** (~234 MB including HNSW index), still comfortably fitting within Neon Free's 500 MB quota; at 384 or 256 dims, raw vectors drop to **58.5 MB** or **39.0 MB** respectively.
+- **One-time embed cost:** Measured list cost at 1,500 files is **Rs 99.53** (lower than the Day 6 estimate of Rs 122 because structure chunks deduplicate headers/boilerplate via SHA-256 `embedding_cache`).

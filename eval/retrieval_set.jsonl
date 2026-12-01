@@ -1,0 +1,10 @@
+{"q": "What is structural pattern matching and which PEP added it?", "expect": [{"doc": "pep-0634", "page": 1}, {"doc": "whatsnew/3.10", "page": 1}]}
+{"q": "What does PEP 8 say about line length?", "expect": [{"doc": "pep-0008", "page": 3}]}
+{"q": "What changed about the GIL in Python 3.13?", "expect": [{"doc": "whatsnew/3.13", "page": 1}, {"doc": "whatsnew/3.13", "page": 5}, {"doc": "pep-0703", "page": 1}]}
+{"q": "Our services run on Python 3.9 and use typing.Optional, Union and old-style string formatting. What can we modernise when moving to 3.13, and which PEP backs each change?", "expect": [{"doc": "pep-0604", "page": 1}, {"doc": "whatsnew/3.10", "page": 1}, {"doc": "whatsnew/3.12", "page": 3}, {"doc": "whatsnew/3.12", "page": 1}]}
+{"q": "Compare dataclasses (PEP 557) and typing.NamedTuple.", "expect": [{"doc": "pep-0557", "page": 11}, {"doc": "pep-0557", "page": 1}]}
+{"q": "Why does our deployment fail on the client's server?", "expect": []}
+{"q": "Which Python version introduced exception groups and except*?", "expect": [{"doc": "pep-0654", "page": 1}, {"doc": "whatsnew/3.11", "page": 2}]}
+{"q": "Which Python version introduced type parameter syntax?", "expect": [{"doc": "pep-0695", "page": 1}, {"doc": "whatsnew/3.12", "page": 2}]}
+{"q": "What is the difference between free-threaded and standard CPython builds?", "expect": [{"doc": "pep-0703", "page": 1}, {"doc": "whatsnew/3.13", "page": 5}]}
+{"q": "What are the major changes developers should know when upgrading to Python 3.13?", "expect": [{"doc": "whatsnew/3.13", "page": 1}]}
