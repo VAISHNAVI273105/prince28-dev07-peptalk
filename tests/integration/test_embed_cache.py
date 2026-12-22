@@ -3,7 +3,7 @@
 import uuid
 
 import pytest
-from sqlalchemy import delete
+from sqlalchemy import delete, text
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from peptalk.config import Settings
@@ -18,6 +18,7 @@ async def db_session(database_url: str):
     """Yield an isolated test session; skip if TEST_DATABASE_URL is not set."""
     engine = make_engine(Settings(app_env="ci", database_url=database_url, _env_file=None))
     async with engine.begin() as conn:
+        await conn.execute(text("CREATE EXTENSION IF NOT EXISTS vector"))
         await conn.run_sync(Base.metadata.create_all)
     async with make_sessionmaker(engine)() as session:
         yield session
