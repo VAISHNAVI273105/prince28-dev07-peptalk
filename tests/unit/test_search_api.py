@@ -3,12 +3,16 @@
 from __future__ import annotations
 
 from fastapi.testclient import TestClient
+from sqlalchemy import select
 
 from peptalk.api.deps import check_database_readiness, get_retriever
 from peptalk.api.main import create_app
 from peptalk.config import get_settings
+from peptalk.db.models import Chunk
 from peptalk.db.repository import _value_candidates
-from peptalk.ingest.embed import EmbeddingError
+from peptalk.ingest.embed import EmbeddingError, FakeEmbedder
+from peptalk.retrieval.retriever import Retriever
+from peptalk.retrieval.vector import to_hit, with_filters
 from tests.unit.helpers import FakeRetriever, make_hit
 
 
@@ -123,3 +127,84 @@ def test_hit_row_and_value_candidates():
     assert row["document_id"] == "pep-0634"
     assert _value_candidates("2020") == ["2020", ["2020"], 2020, [2020]]
     assert _value_candidates("Final") == ["Final", ["Final"]]
+
+
+def test_to_hit_and_with_filters():
+    chunk = Chunk(
+        id=99,
+        document_id="pep-0703",
+        parent_id=None,
+        strategy="structure",
+        ordinal=2,
+        kind="text",
+        page_no=4,
+        page_end=5,
+        headings=["Free Threading"],
+        metadata_={"source": "peps", "year": 2023},
+        tokens=120,
+        sha256="a" * 64,
+        text="Making the Global Interpreter Lock optional.",
+    )
+    hit = to_hit(chunk, "PEP 703", "https://peps.python.org/pep-0703/", 0.77)
+    assert hit.chunk_id == 99
+    assert hit.document_id == "pep-0703"
+    assert hit.headings == ["Free Threading"]
+    assert hit.score == 0.77
+
+    filtered = with_filters(select(Chunk), {"year": "2023", "status": "Final"})
+    compiled = str(filtered)
+    assert "chunks.metadata" in compiled
+
+
+async def test_retriever_search_uses_embedder_and_sessionmaker():
+    chunk = Chunk(
+        id=7,
+        document_id="pep-0634",
+        parent_id=None,
+        strategy="structure",
+        ordinal=0,
+        kind="text",
+        page_no=1,
+        page_end=1,
+        headings=["Abstract"],
+        metadata_={"source": "peps"},
+        tokens=50,
+        sha256="b" * 64,
+        text="Structural pattern matching",
+    )
+
+    class FakeSession:
+        def __init__(self) -> None:
+            self.sqls: list[str] = []
+
+        async def __aenter__(self):
+            return self
+
+        async def __aexit__(self, *args):
+            return False
+
+        async def scalar(self, stmt):
+            return "0.8.7"
+
+        async def execute(self, stmt, params=None):
+            self.sqls.append(str(stmt))
+            if len(self.sqls) <= 2 and "SET LOCAL" in self.sqls[-1]:
+                return []
+            return [(chunk, "PEP 634", "https://peps.python.org/pep-0634/", 0.18)]
+
+    fake_session = FakeSession()
+    embedder = FakeEmbedder(dims=4)
+    retriever = Retriever(lambda: fake_session, embedder, strategy="structure")
+    hits = await retriever.search("match statement", k=3, filters={"source": "peps"}, ef_search=25)
+
+    assert embedder.calls == 1
+    assert len(hits) == 1
+    assert hits[0].score == pytest_approx(0.82)
+    assert any("SET LOCAL hnsw.ef_search = 25" in s for s in fake_session.sqls)
+    assert any("SET LOCAL hnsw.iterative_scan = strict_order" in s for s in fake_session.sqls)
+
+
+def pytest_approx(val: float) -> float:
+    import pytest
+
+    return pytest.approx(val, rel=1e-6)
