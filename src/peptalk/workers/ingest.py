@@ -27,6 +27,7 @@ from peptalk.ingest.fetch import RETRYABLE, HostGate, Robots, Source, fetch_one
 from peptalk.ingest.parse import ParseError, parse_file
 from peptalk.ingest.store import document_id, save_document, save_failure
 from peptalk.llm.extract import document_text, extract, save
+from peptalk.retrieval.vector import index_embeddings
 
 logger = logging.getLogger("peptalk.worker")
 GITHUB_BLOB = re.compile(r"^https://github\.com/([^/]+/[^/]+)/blob/([^/]+)/(.+)$")
@@ -178,7 +179,10 @@ async def process(ctx: dict, session: AsyncSession, item: IngestItem) -> tuple[s
                 if error.status in (400, 401, 403, 404):  # a wrong key or model: no retry
                     raise Permanent(f"{error}") from error
                 raise  # 429, 5xx, network: the queue tries again in 30 s
-            status = "done" if made["embedded"] else status
+            indexed = await index_embeddings(  # cache -> chunks.embedding: now searchable
+                session, embedder.model, embedder.dims, settings.chunk_strategy, document.id
+            )
+            status = "done" if made["embedded"] or indexed else status
 
         if problem:
             raise Permanent(problem)

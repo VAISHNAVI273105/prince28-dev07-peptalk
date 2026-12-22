@@ -11,6 +11,16 @@ from sqlalchemy.orm import selectinload
 from peptalk.db.models import Document, Page
 
 
+def _value_candidates(value: Any) -> list[Any]:
+    """Build scalar, list, and integer candidates for JSONB containment matching."""
+    val_str = str(value)
+    candidates: list[Any] = [value, [value]]
+    if val_str.isdigit() and not isinstance(value, int):
+        num = int(val_str)
+        candidates.extend([num, [num]])
+    return candidates
+
+
 def document_to_dict(doc: Document) -> dict[str, Any]:
     """Serialize a Document model and its first page to a dictionary."""
     data: dict[str, Any] = {
@@ -227,18 +237,9 @@ class DocumentRepository:
         for k, v in extra_filters.items():
             if v is None:
                 continue
-            val_str = str(v)
             val_clauses = [
-                Document.document_metadata.contains({k: v}),
-                Document.document_metadata.contains({k: [v]}),
+                Document.document_metadata.contains({k: cand}) for cand in _value_candidates(v)
             ]
-            if val_str.isdigit() and not isinstance(v, int):
-                val_clauses.extend(
-                    [
-                        Document.document_metadata.contains({k: int(val_str)}),
-                        Document.document_metadata.contains({k: [int(val_str)]}),
-                    ]
-                )
             conditions.append(or_(*val_clauses))
 
         # Total count query

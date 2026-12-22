@@ -17,8 +17,10 @@ from peptalk.db.repository import (
     DocumentRepositoryProtocol,
     DocumentStoreAdapter,
 )
-from peptalk.db.session import get_db_session, session_scope
+from peptalk.db.session import get_db_session, get_session_factory, session_scope
+from peptalk.ingest.embed import Embedder
 from peptalk.llm.gateway import LLMGateway
+from peptalk.retrieval.retriever import Retriever, RetrieverProtocol
 from peptalk.store import DocumentStore
 from peptalk.workers.queue import QueueProtocol, open_queue
 
@@ -116,26 +118,45 @@ async def require_admin(
         raise HTTPException(status_code=401, detail="Missing or wrong X-Admin-Token header.")
 
 
+def get_embedder(request: Request) -> Embedder | None:
+    """Dependency provider returning the embedder built once at startup."""
+    return getattr(request.app.state, "embedder", None)
+
+
+def get_retriever(
+    request: Request,
+    settings: Annotated[Settings, Depends(get_settings)],
+) -> RetrieverProtocol:
+    """Dependency provider returning a Retriever using app state embedder."""
+    embedder = get_embedder(request)
+    factory = get_session_factory() if (embedder is not None and settings.database_url) else None
+    return Retriever(factory, embedder, strategy=settings.chunk_strategy)
+
+
 GatewayDep = Annotated[LLMGateway, Depends(get_gateway)]
 UsageDep = Annotated[UsageRepository, Depends(get_usage_repository)]
 IngestRepoDep = Annotated[IngestRepository, Depends(get_ingest_repository)]
 ManifestDep = Annotated[list[dict], Depends(get_manifest)]
 QueueDep = Annotated[QueueProtocol, Depends(get_queue)]
+RetrieverDep = Annotated[RetrieverProtocol, Depends(get_retriever)]
 
 __all__ = [
     "GatewayDep",
     "IngestRepoDep",
     "ManifestDep",
     "QueueDep",
+    "RetrieverDep",
     "UsageDep",
     "check_database_readiness",
     "get_db_session",
     "get_document_repository",
     "get_document_store",
+    "get_embedder",
     "get_gateway",
     "get_ingest_repository",
     "get_manifest",
     "get_queue",
+    "get_retriever",
     "get_usage_repository",
     "require_admin",
 ]

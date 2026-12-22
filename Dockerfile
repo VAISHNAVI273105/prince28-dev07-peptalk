@@ -54,6 +54,9 @@ ENV PATH="/opt/venv/bin:$PATH" \
     APP_ENV=production \
     LOG_LEVEL=INFO \
     DATA_FILE=/app/data/sample_records.json \
+    EMBED_MODEL="local:sentence-transformers/all-MiniLM-L6-v2" \
+    EMBED_DIMS=384 \
+    HF_HUB_DISABLE_XET=1 \
     GIT_SHA=${GIT_SHA}
 
 # Run as a non-root user

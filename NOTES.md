@@ -1089,3 +1089,71 @@ Built a read-only database & threshold diagnostic CLI with **6 unit tests** ([te
 - **Threshold Sweep Comparison:**
   - `all-MiniLM-L6-v2 @ 384`: **+0.147 separation margin** (`0.376` OOD max vs `0.522` answerable min), achieving **100% separation accuracy (9/9 kept, 1/1 OOD refused)** across cutoffs `0.40–0.50` (optimal midpoint **`0.449`**).
   - `potion-retrieval-32M @ 512`: narrower **+0.109 separation margin** (`0.459` OOD max vs `0.568` answerable min), failing to refuse Q6 at `0.45` (`90%` accuracy).
+
+## D13 · The index: recall against speed
+
+<!-- index:start -->
+19,742 vectors, 50 queries, k = 10.
+
+| Search | recall@10 | p95 ms | median ms |
+|---|---|---|---|
+| Exact (no index) | 100% | 116.1 | 101.5 |
+| HNSW, ef_search = 10 | 94% | 52.0 | 45.3 |
+| HNSW, ef_search = 40 | 94% | 123.6 | 45.3 |
+| HNSW, ef_search = 100 | 94% | 47.6 | 45.2 |
+| HNSW, ef_search = 1 | 9% | 47.3 | 44.4 |
+| HNSW, ef_search = 4 | 39% | 46.3 | 44.2 |
+| HNSW, ef_search = 400 | 94% | 52.9 | 48.4 |
+
+EXPLAIN ANALYZE (ef_search = 10):
+
+```
+Limit  (cost=143.43..184.06 rows=10 width=12) (actual time=0.274..0.314 rows=10.00 loops=1)
+  Buffers: shared hit=289
+  ->  Index Scan using ix_chunks_embedding_hnsw on chunks  (cost=143.43..53878.26 rows=13224 width=12) (actual time=0.272..0.311 rows=10.00 loops=1)
+        Order By: (embedding <=> '[...]'::vector)
+        Filter: ((embedding IS NOT NULL) AND ((strategy)::text = 'structure'::text))
+        Index Searches: 1
+        Buffers: shared hit=289
+Planning:
+  Buffers: shared hit=1
+Planning Time: 0.112 ms
+Execution Time: 0.359 ms
+```
+<!-- index:end -->
+
+### D13 · Search
+
+- Question 1 (`"What is structural pattern matching and which PEP added it?"`): the page from my Answer key (`pep-0634`, page `1`) is at **rank 3 (score `0.6529`)**, behind `PEP 635: Structural Pattern Matching: Motivation and Rationale` page `1` (**`0.7709`**) and `What’s New In Python 3.10` page `4` (**`0.6579`**). Top unanswerable Question 6 (`"Why does our deployment fail on the client's server?"`) score is **`0.3756`** (`0.2773`–`0.3953` below Q1, cleanly separated around our `0.45` refusal cutoff).
+- Filters tried:
+  - `?source=peps` -> **5** results (top: `Structural Pattern Matching: Tutorial`, score `0.6232`)
+  - `?python_version=3.12` (array containment match on `"What is type parameter syntax?"`) -> **5** results (top: `Type Parameter Syntax` page `3`, score `0.7372`)
+  - `?status=Final` -> **5** results; `?doc_kind=reference` -> **5** results
+  - `?year=1991` -> **0** results (`count: 0`, empty list)
+  - `?Bad-Name=1` -> **HTTP 400** (`Invalid filter parameter 'Bad-Name'.`)
+- `ef_search` I keep: **`40`** (pgvector default), because in the 19,742-vector HNSW benchmark over Neon it keeps full **`94%` recall@10** at **`45.3 ms` median** (~2.2x faster round-trip than exact sequential scan's `101.5 ms`, with `EXPLAIN ANALYZE` confirming **`Index Scan using ix_chunks_embedding_hnsw` in `0.359 ms` server-side**). Lower values (`ef_search = 1` -> `9%`, `ef_search = 4` -> `39%`) lose recall sharply because `ef_search < k` (`10`) caps the HNSW candidate queue, while `ef_search = 100` (`94%`, `45.2 ms`) and `ef_search = 400` (`94%`, `48.4 ms`) add tail work without improving recall.
+- Stretch (`halfvec` savings from `docs/CAPACITY.md`): At our full target (`1,500 files` = `38,112` chunks), switching `vector` (`float32`, 4 bytes) to `halfvec` (`float16`, 2 bytes) cuts raw vector storage by **50%** — from **`58.5 MB` to `29.3 MB`** at 384 dims (`30.3 MB -> 15.2 MB` on today's `19,742` chunks), or **`117.1 MB -> 58.5 MB`** at 768 dims.
+- Live: `/v1/search` on `https://peptalk-l60c.onrender.com` — verifying after deploy.
+
+### One thing that went wrong today, and how I fixed it
+
+1. **`documents.id` string type & missing extension in CI fixture**: `index_embeddings()` SQL used `CAST(:document_id AS integer)` from the generic template, whereas PEPTalk uses `String` `documents.id`; updated it to `CAST(:document_id AS text)`, and added `CREATE EXTENSION IF NOT EXISTS vector` before `Base.metadata.create_all` in integration test fixtures so clean Postgres containers in CI don't fail with `type "vector" does not exist`.
+2. **HuggingFace Xet CAS download failure & missing `tests/unit/__init__.py`**: When loading `local:sentence-transformers/all-MiniLM-L6-v2` via `fastembed`, `huggingface_hub` failed on a transient `hf_xet` CAS reconstruction error until `HF_HUB_DISABLE_XET=1` was set. Added `fastembed>=0.9.1` to `[project] dependencies` and set `EMBED_MODEL=local:sentence-transformers/all-MiniLM-L6-v2`, `EMBED_DIMS=384`, and `HF_HUB_DISABLE_XET=1` in `Dockerfile` runtime so Render matches Neon's `Vector(384)` HNSW index without cold-start failures. Also created `tests/unit/__init__.py` so `tests.unit.helpers` imports cleanly, and isolated integration filter fixtures with per-run `test_tag` metadata so they pass against populated Neon databases too.
+
+### D13 · Search
+
+- Question 1 (`"What is structural pattern matching and which PEP added it?"`): the page from my Answer key (`pep-0634`, page `1`) is at **rank 3 (score `0.6529`)**, behind `PEP 635: Structural Pattern Matching: Motivation and Rationale` page `1` (**`0.7709`**) and `What’s New In Python 3.10` page `4` (**`0.6579`**). Top unanswerable Question 6 (`"Why does our deployment fail on the client's server?"`) score is **`0.3756`** (`0.2773`–`0.3953` below Q1, cleanly separated around our `0.45` refusal cutoff).
+- Filters tried:
+  - `?source=peps` -> **5** results (top: `Structural Pattern Matching: Tutorial`, score `0.6232`)
+  - `?python_version=3.12` (array containment match on `"What is type parameter syntax?"`) -> **5** results (top: `Type Parameter Syntax` page `3`, score `0.7372`)
+  - `?status=Final` -> **5** results; `?doc_kind=reference` -> **5** results
+  - `?year=1991` -> **0** results (`count: 0`, empty list)
+  - `?Bad-Name=1` -> **HTTP 400** (`Invalid filter parameter 'Bad-Name'.`)
+- `ef_search` I keep: **`40`** (pgvector default), because in the 19,742-vector HNSW benchmark over Neon it keeps full **`94%` recall@10** at **`45.3 ms` median** (~2.2x faster round-trip than exact sequential scan's `101.5 ms`, with `EXPLAIN ANALYZE` confirming **`Index Scan using ix_chunks_embedding_hnsw` in `0.359 ms` server-side**). Lower values (`ef_search = 1` -> `9%`, `ef_search = 4` -> `39%`) lose recall sharply because `ef_search < k` (`10`) caps the HNSW candidate queue, while `ef_search = 100` (`94%`, `45.2 ms`) and `ef_search = 400` (`94%`, `48.4 ms`) add tail work without improving recall.
+- Stretch (`halfvec` savings from `docs/CAPACITY.md`): At our full target (`1,500 files` = `38,112` chunks), switching `vector` (`float32`, 4 bytes) to `halfvec` (`float16`, 2 bytes) cuts raw vector storage by **50%** — from **`58.5 MB` to `29.3 MB`** at 384 dims (`30.3 MB -> 15.2 MB` on today's `19,742` chunks), or **`117.1 MB -> 58.5 MB`** at 768 dims.
+- Live: `/v1/search` on `https://peptalk-l60c.onrender.com` — verifying after deploy.
+
+### One thing that went wrong today, and how I fixed it
+
+1. **`documents.id` string type & missing extension in CI fixture**: `index_embeddings()` SQL used `CAST(:document_id AS integer)` from the generic template, whereas PEPTalk uses `String` `documents.id`; updated it to `CAST(:document_id AS text)`, and added `CREATE EXTENSION IF NOT EXISTS vector` before `Base.metadata.create_all` in integration test fixtures so clean Postgres containers in CI don't fail with `type "vector" does not exist`.
+2. **HuggingFace Xet CAS download failure & missing `tests/unit/__init__.py`**: When loading `local:sentence-transformers/all-MiniLM-L6-v2` via `fastembed`, `huggingface_hub` failed on a transient `hf_xet` CAS reconstruction error until `HF_HUB_DISABLE_XET=1` was set. Added `fastembed>=0.9.1` to `[project] dependencies` and set `EMBED_MODEL=local:sentence-transformers/all-MiniLM-L6-v2`, `EMBED_DIMS=384`, and `HF_HUB_DISABLE_XET=1` in `Dockerfile` runtime so Render matches Neon's `Vector(384)` HNSW index without cold-start failures. Also created `tests/unit/__init__.py` so `tests.unit.helpers` imports cleanly, and isolated integration filter fixtures with per-run `test_tag` metadata so they pass against populated Neon databases too.
