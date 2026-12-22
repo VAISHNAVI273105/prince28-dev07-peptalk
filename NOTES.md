@@ -1139,3 +1139,24 @@ Execution Time: 0.359 ms
 
 1. **`documents.id` string type & missing extension in CI fixture**: `index_embeddings()` SQL used `CAST(:document_id AS integer)` from the generic template, whereas PEPTalk uses `String` `documents.id`; updated it to `CAST(:document_id AS text)`, and added `CREATE EXTENSION IF NOT EXISTS vector` before `Base.metadata.create_all` in integration test fixtures so clean Postgres containers in CI don't fail with `type "vector" does not exist`.
 2. **HuggingFace Xet CAS download failure & missing `tests/unit/__init__.py`**: When loading `local:sentence-transformers/all-MiniLM-L6-v2` via `fastembed`, `huggingface_hub` failed on a transient `hf_xet` CAS reconstruction error until `HF_HUB_DISABLE_XET=1` was set. Added `fastembed>=0.9.1` to `[project] dependencies` and set `EMBED_MODEL=local:sentence-transformers/all-MiniLM-L6-v2`, `EMBED_DIMS=384`, and `HF_HUB_DISABLE_XET=1` in `Dockerfile` runtime so Render matches Neon's `Vector(384)` HNSW index without cold-start failures. Also created `tests/unit/__init__.py` so `tests.unit.helpers` imports cleanly, and isolated integration filter fixtures with per-run `test_tag` metadata so they pass against populated Neon databases too.
+
+### D13 · Stretch Tasks & HNSW Deep Audit ([search_audit.py](scripts/search_audit.py), 7 new unit tests + 3 retrieval unit tests = 329 total)
+
+1. **HNSW Storage Footprint & `halfvec` Savings (`pgvector 0.8.7`, `19,742` vectors @ `384` dims)**:
+   - Table heap (`chunks`): **`70.05 MB`**; HNSW graph (`ix_chunks_embedding_hnsw`, `m=16`, `ef_construction=64`): **`38.86 MB`**; metadata GIN (`ix_chunks_metadata_gin`): **`2.22 MB`**.
+   - Switching `vector(384)` (`float32`) -> `halfvec(384)` (`float16`) halves vector payload storage by **50%**: **`30.32 MB -> 15.16 MB`** today (`19,742` chunks) and **`58.54 MB -> 29.27 MB`** at our full `38,112`-chunk target.
+
+2. **Selective Filters & `hnsw.iterative_scan` Controlled Experiment ("Filters that hurt")**:
+   Measured `k=5` queries against live Neon HNSW with `hnsw.iterative_scan = off` vs `strict_order`:
+
+   | Filter | Matching Chunks | Selectivity | `iterative_scan = off` (`k` got) | `strict_order` (`k` got) | `off` ms | `on` ms |
+   |---|---:|---:|---:|---:|---:|---:|
+   | `doc_kind=guideline` | 156 | 0.79% | 5 / 5 | 5 / 5 | 397.2 | 477.9 |
+   | `status=Final` | 906 | 4.59% | **0 / 5 (starved)** | **5 / 5** | 232.9 | 876.2 |
+   | `doc_kind=reference` | 1,475 | 7.47% | **0 / 5 (starved)** | **5 / 5** | 46.4 | 312.8 |
+
+   **Verdict:** Without `hnsw.iterative_scan = strict_order`, **2 of 3 selective filters starved to `0 / 5` results** (`avg 1.67 / 5`) because post-filtering rejects top HNSW candidates after the graph walk stops. With `strict_order`, all 3 filters returned **`5 / 5` results**.
+
+3. **Search by Meaning, Not Words (Paraphrase & Blind-Spot Probe)**:
+   Ran 6 paraphrase/colloquial queries without exact PEP titles (`all-MiniLM-L6-v2 @ 384`, HNSW live): **5 / 6 (83.3%) matched expected PEP in top-5**, including Rank 1 on `PEP 654` (`"catching several independent concurrent failures raised together from tasks"`, `0.5842`) and `PEP 604` (`"writing return types with a vertical bar instead of importing Union"`, `0.5855`), plus Rank 2 on `PEP 622/634` (`0.4765`).
+   - **Honest lexical blind spots saved for hybrid search:** (a) `"walrus operator inline variable binding inside an if condition"` ranked `PEP 572` #3 with a low **`0.4349`** top score (below our `0.45` refusal cutoff) because `"walrus"` is colloquial rather than `"Assignment Expressions"`; (b) `"running threads truly in parallel without a single global interpreter mutex"` matched `PEP 554: Multiple Interpreters` (`0.6770`) instead of `PEP 703` because it avoided the exact acronym `"GIL"`.
