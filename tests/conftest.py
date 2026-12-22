@@ -14,12 +14,14 @@ from peptalk.api.deps import (
     get_ingest_repository,
     get_manifest,
     get_queue,
+    get_retriever,
     get_usage_repository,
 )
 from peptalk.api.main import create_app
 from peptalk.db.repository import DocumentStoreAdapter
 from peptalk.llm.gateway import FakeLLM, LLMGateway
 from peptalk.store import DocumentStore
+from tests.unit.helpers import FakeRetriever, make_hit
 
 
 class FakeUsageRepo:
@@ -176,6 +178,11 @@ def fake_queue() -> FakeQueue:
 
 
 @pytest.fixture
+def fake_retriever() -> FakeRetriever:
+    return FakeRetriever([make_hit()])
+
+
+@pytest.fixture
 def fake_ingest_repo() -> FakeIngestRepo:
     return FakeIngestRepo()
 
@@ -210,6 +217,7 @@ def client(
     fake_usage_repo: FakeUsageRepo,
     fake_queue: FakeQueue,
     fake_ingest_repo: FakeIngestRepo,
+    fake_retriever: FakeRetriever,
     sample_manifest: list[dict[str, Any]],
 ):
     app = create_app()
@@ -221,6 +229,7 @@ def client(
     app.dependency_overrides[get_usage_repository] = lambda: fake_usage_repo
     app.dependency_overrides[get_ingest_repository] = lambda: fake_ingest_repo
     app.dependency_overrides[get_queue] = lambda: fake_queue
+    app.dependency_overrides[get_retriever] = lambda: fake_retriever
     app.dependency_overrides[get_manifest] = lambda: sample_manifest
     app.state.gateway = llm
 

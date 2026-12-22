@@ -1,6 +1,7 @@
 """Integration tests for IngestRepository against PostgreSQL."""
 
 import pytest
+from sqlalchemy import delete, select, text
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from peptalk.config import Settings
@@ -11,6 +12,7 @@ from peptalk.db.models import Chunk, Document, EmbeddingCache, IngestItem, Inges
 from peptalk.db.session import make_engine, make_sessionmaker
 from peptalk.ingest.chunk import chunk_pages
 from peptalk.ingest.embed import FakeEmbedder, embed_chunks
+from peptalk.retrieval.vector import index_embeddings
 
 
 @pytest.fixture
@@ -18,6 +20,7 @@ async def db_session(database_url: str):
     """Yield an isolated test session; skip if TEST_DATABASE_URL is not set."""
     engine = make_engine(Settings(app_env="ci", database_url=database_url, _env_file=None))
     async with engine.begin() as conn:
+        await conn.execute(text("CREATE EXTENSION IF NOT EXISTS vector"))
         await conn.run_sync(Base.metadata.create_all)
     async with make_sessionmaker(engine)() as session:
         yield session
@@ -93,8 +96,6 @@ async def test_dead_letter_and_failed_records(repo: IngestRepository, db_session
 async def test_worker_chunks_document(repo: IngestRepository, db_session: AsyncSession):
     import uuid
 
-    from sqlalchemy import delete
-
     doc_id = f"test-chunk-ingest-{uuid.uuid4().hex[:12]}"
     doc = Document(
         id=doc_id,
@@ -132,8 +133,6 @@ async def test_worker_chunks_document(repo: IngestRepository, db_session: AsyncS
 async def test_worker_embeds_document(repo: IngestRepository, db_session: AsyncSession):
     import uuid
 
-    from sqlalchemy import delete
-
     doc_id = f"test-embed-ingest-{uuid.uuid4().hex[:12]}"
     model_name = f"fake-worker-embed-{uuid.uuid4().hex[:8]}"
     doc = Document(
@@ -160,14 +159,26 @@ async def test_worker_embeds_document(repo: IngestRepository, db_session: AsyncS
         pieces = chunk_pages(pages, strategy="structure")
         await chunk_repo.replace(doc, "structure", pieces)
 
-        embedder = FakeEmbedder(model=model_name, dims=32)
+        embedder = FakeEmbedder(model=model_name, dims=384)
         first = await embed_chunks(db_session, embedder, "structure", document_id=doc.id)
         assert first["embedded"] == 1
         assert embedder.calls == 1
 
+        indexed = await index_embeddings(
+            db_session, embedder.model, embedder.dims, "structure", document_id=doc.id
+        )
+        assert indexed == 1
+        stored = await db_session.scalar(select(Chunk.embedding).where(Chunk.document_id == doc.id))
+        assert stored is not None
+        assert len(stored) == 384
+
         second = await embed_chunks(db_session, embedder, "structure", document_id=doc.id)
         assert second["embedded"] == 0
         assert embedder.calls == 1
+        reindexed = await index_embeddings(
+            db_session, embedder.model, embedder.dims, "structure", document_id=doc.id
+        )
+        assert reindexed == 0
     finally:
         await db_session.execute(delete(EmbeddingCache).where(EmbeddingCache.model == model_name))
         await db_session.execute(delete(Chunk).where(Chunk.document_id == doc_id))

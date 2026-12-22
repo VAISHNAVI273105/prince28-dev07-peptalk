@@ -148,17 +148,26 @@ class ApiEmbedder:
 
 
 class LocalEmbedder:
-    """A small open model on your own CPU: no key, no quota (uv add --group local fastembed)."""
+    """A small open model on your own CPU: no key, no quota (uv add fastembed)."""
 
     def __init__(self, name: str, dims: int | None = None) -> None:
-        from fastembed import TextEmbedding  # imported late: an optional extra
-
-        self._engine = TextEmbedding(model_name=name)
+        self._name = name
+        self._engine = None
         self.model = f"local:{name}"
-        self.dims = dims or len(next(iter(self._engine.embed(["size"]))))
+        self.dims = (
+            dims if dims is not None else len(next(iter(self._get_engine().embed(["size"]))))
+        )
+
+    def _get_engine(self):
+        if self._engine is None:
+            from fastembed import TextEmbedding
+
+            self._engine = TextEmbedding(model_name=self._name)
+        return self._engine
 
     async def embed(self, texts: list[str], *, query: bool = False) -> list[list[float]]:
-        run = self._engine.query_embed if query else self._engine.embed
+        engine = self._get_engine()
+        run = engine.query_embed if query else engine.embed
         found = await asyncio.to_thread(lambda: [vector.tolist() for vector in run(texts)])
         return [fit(vector, self.dims) for vector in found]
 
@@ -189,7 +198,8 @@ def build_embedder(
     """The embedder for a model name. None when there is no key: the caller decides what to do."""
     name = model or settings.embed_model
     if name.startswith("local:"):
-        return LocalEmbedder(name.removeprefix("local:"), dims)
+        local_dims = dims if model is not None else (dims or settings.embed_dims)
+        return LocalEmbedder(name.removeprefix("local:"), local_dims)
     key = settings.embed_api_key or settings.gemini_api_key
     if not key:
         return None

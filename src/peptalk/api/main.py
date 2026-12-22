@@ -11,8 +11,10 @@ from peptalk.api.routes.chat import router as chat_router
 from peptalk.api.routes.documents import router as documents_router
 from peptalk.api.routes.health import router as health_router
 from peptalk.api.routes.ingest import router as ingest_router
+from peptalk.api.routes.search import router as search_router
 from peptalk.config import get_settings
 from peptalk.db.llm_calls import record_call
+from peptalk.ingest.embed import build_embedder
 from peptalk.llm.gateway import build_gateway
 from peptalk.logging_setup import setup_logging
 
@@ -38,6 +40,9 @@ async def lifespan(app: FastAPI):
     queue = getattr(app.state, "queue", None)
     if queue and hasattr(queue, "pool"):
         await queue.pool.close()
+    embedder = getattr(app.state, "embedder", None)
+    if embedder and hasattr(embedder, "aclose"):
+        await embedder.aclose()
 
 
 def create_app() -> FastAPI:
@@ -64,6 +69,10 @@ def create_app() -> FastAPI:
         {
             "name": "ingest",
             "description": "Background document ingestion, status tracking, and dead-letter queue.",
+        },
+        {
+            "name": "search",
+            "description": "Semantic vector search over indexed documentation chunks.",
         },
     ]
 
@@ -98,10 +107,12 @@ def create_app() -> FastAPI:
     except Exception:
         app.state.router_prompt, app.state.router_version = "", ""
     app.state.gateway = build_gateway(settings, recorder=record_call)
+    app.state.embedder = build_embedder(settings)
 
     app.include_router(health_router)
     app.include_router(documents_router)
     app.include_router(chat_router, prefix="/v1")
     app.include_router(ingest_router, prefix="/v1")
+    app.include_router(search_router, prefix="/v1")
 
     return app
